@@ -104,7 +104,12 @@ class Kind:
         if self.exists():
             if not self.args.recreate:
                 self.c.log(f"cluster {self.name!r} already exists")
-                return True
+                # Always re-export: a kubeconfig that exists but is stale (cluster since
+                # deleted, or exported under another --name) passes an is_file() check.
+                # `kind export kubeconfig` is idempotent, so this is safe to run every time.
+                res = run(["kind", "export", "kubeconfig", "--name", self.name,
+                           "--kubeconfig", self.kubeconfig], timeout=60)
+                return self.c.expect_run(res, f"exported the kubeconfig for {self.name!r}")
             self.c.log(f"--recreate: deleting cluster {self.name!r}")
             self.c.expect_run(run(["kind", "delete", "cluster", "--name", self.name],
                                   timeout=300),
@@ -275,6 +280,12 @@ class Kind:
         self.c.expect(self.exists(), f"a Kind cluster named {self.name!r} exists",
                       f"clusters: {self.clusters() or 'none'}")
         if not self.exists():
+            return
+        if not self.c.expect(pathlib.Path(self.kubeconfig).is_file(),
+                             f"the kubeconfig {self.kubeconfig} exists",
+                             "the cluster exists but its kubeconfig has not been exported. Run:\n"
+                             f"  kind export kubeconfig --name {self.name} "
+                             f"--kubeconfig {self.kubeconfig}"):
             return
         self.check_resources()
         self.c.section("what Phase 1 needs")
